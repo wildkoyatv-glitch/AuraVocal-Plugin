@@ -1,0 +1,63 @@
+; ==============================================================================
+;  AuraVocal - Windows installer (needs Inno Setup 6.3 or later)
+;
+;  Build the plugin first (see README_BUILD.md), then from the project root:
+;      "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" Installer\Windows_Installer.iss
+;
+;  Output: Installer\Output\AuraVocal_Windows_Setup.exe
+; ==============================================================================
+
+#define AppName      "AuraVocal"
+#define AppVersion   "1.0.0"            ; keep in step with Plugin/CMakeLists.txt
+#define AppPublisher "AuraVocal Audio"
+#define PluginBundle SourcePath + "..\Plugin\build\AuraVocal_artefacts\Release\VST3\AuraVocal.vst3"
+
+; A VST3 is a folder on Windows; the actual plugin binary is inside it.
+#if !FileExists(PluginBundle + "\Contents\x86_64-win\AuraVocal.vst3")
+  #error AuraVocal.vst3 was not found. Build the plugin in Release mode first, see README_BUILD.md.
+#endif
+
+[Setup]
+; Never change AppId: Windows uses it to recognise upgrades of this product.
+AppId={{C8656528-7739-4A2F-B492-CDC5B855E750}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher={#AppPublisher}
+VersionInfoVersion={#AppVersion}
+
+; Only the uninstaller goes here. The plugin goes to the shared VST3 folder.
+DefaultDirName={autopf}\{#AppName}
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+DisableWelcomePage=no
+UninstallDisplayName={#AppName} (VST3)
+
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=admin
+MinVersion=10.0
+
+OutputDir=Output
+OutputBaseFilename=AuraVocal_Windows_Setup
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Messages]
+WelcomeLabel1=Welcome to the {#AppName} Setup Wizard
+WelcomeLabel2=This will install the {#AppName} {#AppVersion} vocal channel strip (VST3, 64-bit) on your computer.%n%nPlease close your DAW before continuing.
+FinishedLabelNoIcons={#AppName} has been installed.%n%nOpen your DAW and rescan plugins if it does not appear right away.
+
+[InstallDelete]
+; Clears the previous version, so that no outdated files stay in the bundle.
+Type: filesandordirs; Name: "{commoncf64}\VST3\AuraVocal.vst3"
+
+[Files]
+Source: "{#PluginBundle}\*"; DestDir: "{commoncf64}\VST3\AuraVocal.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{commoncf64}\VST3\AuraVocal.vst3"
