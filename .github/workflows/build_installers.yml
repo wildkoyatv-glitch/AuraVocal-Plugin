@@ -57,7 +57,9 @@ jobs:
 
   macos:
     name: macOS (VST3 + AU)
-    runs-on: macos-latest
+    # The Intel machines, because "macos-latest" (Apple Silicon) was out of capacity.
+    # The plugin is a Universal Binary whichever kind builds it.
+    runs-on: macos-26-intel
     timeout-minutes: 60
 
     steps:
