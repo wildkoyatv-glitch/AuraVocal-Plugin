@@ -377,7 +377,7 @@ private:
 
     void handleAsyncUpdate() override;
     void applyArtistPreset (int index);
-    void setParameter (const char* parameterID, float plainValue);
+    void setPlainValue (const char* parameterID, float plainValue);
     void storeDspTarget (const VocalDspSettings&) noexcept;
     void updateDsp (int numSamples, bool snap) noexcept;
     void resetStages() noexcept;

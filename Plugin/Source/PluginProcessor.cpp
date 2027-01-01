@@ -1198,16 +1198,16 @@ void AuraVocalAudioProcessor::applyArtistPreset (int index)
 
     // The audio thread reads all of these as atomics and smooths the changes.
     storeDspTarget (preset.dsp);
-    setParameter (ID::tune,        preset.tune);
-    setParameter (ID::clarity,     preset.clarity);
-    setParameter (ID::compression, preset.compression);
-    setParameter (ID::reverb,      preset.reverb);
-    setParameter (ID::delay,       preset.delay);
+    setPlainValue (ID::tune,        preset.tune);
+    setPlainValue (ID::clarity,     preset.clarity);
+    setPlainValue (ID::compression, preset.compression);
+    setPlainValue (ID::reverb,      preset.reverb);
+    setPlainValue (ID::delay,       preset.delay);
 
     currentPreset.store (index);
 }
 
-void AuraVocalAudioProcessor::setParameter (const char* parameterID, float plainValue)
+void AuraVocalAudioProcessor::setPlainValue (const char* parameterID, float plainValue)
 {
     if (auto* parameter = apvts.getParameter (parameterID))
     {
@@ -1286,7 +1286,7 @@ void AuraVocalAudioProcessor::selectCompareSlot (int slot)
     storeDspTarget (next.dsp);
 
     for (size_t i = 0; i < compareParameters.size(); ++i)
-        setParameter (compareParameters[i], next.parameters[i]);
+        setPlainValue (compareParameters[i], next.parameters[i]);
 
     currentPreset.store (next.preset);
     markSessionAsEdited();

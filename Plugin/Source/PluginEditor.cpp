@@ -249,7 +249,7 @@ void LevelMeter::paint (juce::Graphics& g)
     g.setColour (gold);
     g.drawText (label, area.removeFromBottom (16.0f), juce::Justification::centred);
 
-    constexpr int numSegments = 24;
+    static constexpr int numSegments = 24; // static, so that the lambda below can use it in MSVC
     const auto bars = area.withSizeKeepingCentre (30.0f, area.getHeight());
     const auto segmentHeight = bars.getHeight() / numSegments;
 
