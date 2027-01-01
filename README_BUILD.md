@@ -1,9 +1,9 @@
-# AuraVocal: build and installer guide
+# Axeia Vocal: build and installer guide
 
-AuraVocal is a vocal channel strip plugin: VST3 on Windows, VST3 and Audio Unit on macOS.
+Axeia Vocal by Aklatan Ni Pepe V3 is a vocal channel strip plugin: VST3 on Windows, VST3 and Audio Unit on macOS.
 
 ```
-AuraVocal/
+AxeiaVocal/
 ├── JUCE/               you add this in step 1
 ├── Plugin/             source code and CMakeLists.txt
 ├── Installer/          Windows and macOS installer scripts
@@ -15,7 +15,7 @@ Run every command from the project folder, the one that contains this file.
 
 ## 1. Get JUCE (both systems)
 
-You need [Git](https://git-scm.com). AuraVocal needs JUCE 8 or later and was developed with 9.0.7.
+You need [Git](https://git-scm.com). Axeia Vocal needs JUCE 8 or later and was developed with 9.0.7.
 
 ```
 git clone --depth 1 --branch 9.0.7 https://github.com/juce-framework/JUCE.git
@@ -39,7 +39,7 @@ cmake -S Plugin -B Plugin/build -A x64
 cmake --build Plugin/build --config Release --parallel
 ```
 
-Result: `Plugin\build\AuraVocal_artefacts\Release\VST3\AuraVocal.vst3`. This is a folder, which is normal for VST3.
+Result: `Plugin\build\AxeiaVocal_artefacts\Release\VST3\AxeiaVocal.vst3`. This is a folder, which is normal for VST3.
 
 **Build the installer**
 
@@ -49,7 +49,7 @@ Result: `Plugin\build\AuraVocal_artefacts\Release\VST3\AuraVocal.vst3`. This is 
 
 If Inno Setup is installed somewhere else, open `Installer\Windows_Installer.iss` in it and choose **Build > Compile**.
 
-Result: `Installer\Output\AuraVocal_Windows_Setup.exe`. It installs to `C:\Program Files\Common Files\VST3\AuraVocal.vst3`. Users can uninstall it from Windows Settings, under installed apps.
+Result: `Installer\Output\AxeiaVocal_Windows_Setup.exe`. It installs to `C:\Program Files\Common Files\VST3\AxeiaVocal.vst3`. Users can uninstall it from Windows Settings, under installed apps.
 
 ## 3. macOS
 
@@ -76,8 +76,8 @@ cmake -S Plugin -B Plugin/build -DCMAKE_BUILD_TYPE=Release
 
 Results, both Universal Binaries (Intel and Apple Silicon):
 
-- `Plugin/build/AuraVocal_artefacts/Release/VST3/AuraVocal.vst3`
-- `Plugin/build/AuraVocal_artefacts/Release/AU/AuraVocal.component`
+- `Plugin/build/AxeiaVocal_artefacts/Release/VST3/AxeiaVocal.vst3`
+- `Plugin/build/AxeiaVocal_artefacts/Release/AU/AxeiaVocal.component`
 
 **Build the installer**
 
@@ -85,18 +85,18 @@ Results, both Universal Binaries (Intel and Apple Silicon):
 bash Installer/Build_Mac_Installer.sh
 ```
 
-Result: `Installer/Output/AuraVocal_macOS_Installer.pkg`. It installs to `/Library/Audio/Plug-Ins/VST3` and `/Library/Audio/Plug-Ins/Components`.
+Result: `Installer/Output/AxeiaVocal_macOS_Installer.pkg`. It installs to `/Library/Audio/Plug-Ins/VST3` and `/Library/Audio/Plug-Ins/Components`.
 
 **Check the Audio Unit** after installing it:
 
 ```bash
-auval -v aufx AVcl Aura
+auval -v aufx Axvc Anpv
 ```
 
 **Uninstall**
 
 ```bash
-sudo rm -rf "/Library/Audio/Plug-Ins/VST3/AuraVocal.vst3" "/Library/Audio/Plug-Ins/Components/AuraVocal.component"
+sudo rm -rf "/Library/Audio/Plug-Ins/VST3/AxeiaVocal.vst3" "/Library/Audio/Plug-Ins/Components/AxeiaVocal.component"
 ```
 
 ## 4. Before you sell it
@@ -104,7 +104,7 @@ sudo rm -rf "/Library/Audio/Plug-Ins/VST3/AuraVocal.vst3" "/Library/Audio/Plug-I
 **Sign the macOS installer.** Without this, other Macs block it with a security warning. You need a paid Apple Developer account with a *Developer ID Application* and a *Developer ID Installer* certificate. Save your login once:
 
 ```bash
-xcrun notarytool store-credentials auravocal --apple-id YOUR_APPLE_ID --team-id YOUR_TEAM_ID
+xcrun notarytool store-credentials axeiavocal --apple-id YOUR_APPLE_ID --team-id YOUR_TEAM_ID
 ```
 
 Then build the installer like this:
@@ -112,7 +112,7 @@ Then build the installer like this:
 ```bash
 APP_SIGN_ID="Developer ID Application: Your Name (TEAMID)" \
 INSTALLER_SIGN_ID="Developer ID Installer: Your Name (TEAMID)" \
-NOTARY_PROFILE="auravocal" \
+NOTARY_PROFILE="axeiavocal" \
 bash Installer/Build_Mac_Installer.sh
 ```
 
@@ -120,7 +120,7 @@ bash Installer/Build_Mac_Installer.sh
 
 **Also check:**
 
-- **Product identity.** Replace the placeholder company name, bundle ID and codes in `Plugin/CMakeLists.txt`. Change the matching values in both installer scripts too. Do this before the first release and never change the codes or the installer `AppId` afterwards.
+- **Product identity.** The company name, bundle ID and plugin codes are set in `Plugin/CMakeLists.txt` and repeated in both installer scripts. Never change the bundle ID, the codes or the installer `AppId` after the first release, because DAWs and installers use them to recognise the plugin.
 - **Version number.** It is set in `Plugin/CMakeLists.txt` and in `Installer/Windows_Installer.iss`. The macOS script reads it from the plugin.
 - **Artist names.** Using real artists' names commercially can raise publicity-rights and trademark problems. Get legal advice, or rename the presets in `Plugin/Source/ArtistPresets.h`.
 - **JUCE licence.** Closed-source commercial plugins generally need a commercial [JUCE licence](https://juce.com/get-juce/).
@@ -131,7 +131,7 @@ bash Installer/Build_Mac_Installer.sh
 | Message or symptom | Fix |
 |---|---|
 | `JUCE was not found` | Do step 1. The `JUCE` folder must be next to `Plugin`. |
-| `AuraVocal is 64-bit only` | Add `-A x64` to the first command, and delete `Plugin/build` first. |
+| `Axeia Vocal is 64-bit only` | Add `-A x64` to the first command, and delete `Plugin/build` first. |
 | Errors after moving the project or changing generator | Delete `Plugin/build` and start again from the first `cmake` command. |
-| `AuraVocal.vst3 was not found` from an installer script | Build the plugin in Release mode first. |
+| `AxeiaVocal.vst3 was not found` from an installer script | Build the plugin in Release mode first. |
 | The DAW does not show the plugin | Rescan plugins. On macOS, restart the Mac if Logic Pro still does not list it. |

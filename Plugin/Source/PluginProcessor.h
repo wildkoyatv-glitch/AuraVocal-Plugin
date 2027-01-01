@@ -1,13 +1,15 @@
 /*
   ==============================================================================
-    AuraVocal - PluginProcessor.h
+    Axeia Vocal - PluginProcessor.h
 
     Signal flow:
-      1. TUNE      pitch correction -> formant-region tone -> stereo micro-doubler
+      1. TUNE      PSOLA pitch correction with formant control -> formant-region
+                   tone -> stereo micro-doubler
       2. CLEANUP   high-pass 20-250 Hz -> de-esser
-      3. TONE      warmth / presence / air EQ -> tape soft-clip saturation
+      3. TONE      warmth / presence / air EQ -> telephone band -> tape saturation
       4. DYNAMICS  soft-knee vocal compressor
-      5. SPACE FX  plate/hall reverb + tempo-synced ping-pong delay
+      5. SPACE FX  tempo-synced ping-pong delay -> plate/hall reverb, both of which
+                   can duck under the voice and swell in the gaps ("throw")
          OUTPUT    brickwall limiter (last, so reverb and delay are limited too)
 
     The plugin reports zero latency and uses no lookahead. Pitch correction reads
@@ -26,7 +28,7 @@
 #include <atomic>
 #include <vector>
 
-namespace aura
+namespace axeia
 {
 
 //==============================================================================
@@ -46,6 +48,9 @@ namespace ParamID
 juce::StringArray getKeyNames();
 juce::StringArray getScaleNames();
 
+/** Retune time in ms for a TUNE position from 0 to 1. */
+float getRetuneMs (float amount, const VocalDspSettings&) noexcept;
+
 /*  The stages take their detailed settings from a VocalDspSettings. Its revision
     number changes whenever a value does, which tells them to update filters. */
 
@@ -60,6 +65,8 @@ public:
     void prepare (int minimumSize);
     void clear() noexcept;
 
+    int getSize() const noexcept { return mask + 1; }
+
     void push (float x) noexcept
     {
         writeIndex = (writeIndex + 1) & mask;
@@ -73,9 +80,6 @@ public:
     }
 
     float readLinear (float delaySamples) const noexcept;
-
-    /** 4-point Hermite interpolation. Needs a delay of at least 1 sample. */
-    float readHermite (double delaySamples) const noexcept;
 
 private:
     std::vector<float> data { 0.0f };
@@ -96,6 +100,10 @@ public:
     /** Detected pitch in Hz, or 0 when the input is unvoiced or silent. */
     float getFrequency() const noexcept { return frequency; }
 
+    /** Low-passed mono input. The pitch shifter uses it to line up its grains. */
+    const RingBuffer& getHistory() const noexcept { return history; }
+    int getDecimation() const noexcept { return decimation; }
+
 private:
     void analyse() noexcept;
 
@@ -112,21 +120,54 @@ private:
 };
 
 //==============================================================================
-/** Pitch-synchronous shifter. Repeats or skips whole pitch periods with short
-    crossfades, and always keeps the delay as small as it can. */
+/** Reads a RingBuffer between samples with a 16-point windowed sinc, which keeps
+    the top octave intact. Needs a delay of at least minimumDelay samples. */
+class SincReader
+{
+public:
+    static constexpr int numTaps = 16, minimumDelay = numTaps / 2;
+
+    SincReader();
+    float read (const RingBuffer&, double delaySamples) const noexcept;
+
+private:
+    static constexpr int numPhases = 256;
+    std::vector<float> table;
+};
+
+//==============================================================================
+/** PSOLA pitch shifter (pitch-synchronous overlap-add).
+
+    The output is a chain of grains, each crossfading into the next over exactly one
+    period of the wanted pitch. The loudest point of every grain falls on the same
+    place in the input's waveform cycle, so the output has the wanted pitch however
+    the singer drifts.
+    Grains play at their original speed, which keeps the formants natural; playing
+    them faster or slower moves the formants without changing the pitch. */
 class PitchShifter
 {
 public:
     void prepare (double newSampleRate);
     void reset() noexcept;
-    void setPeriod (float periodSamples) noexcept;
-    void process (float& left, float& right, double ratio) noexcept;
+
+    /** Periods are in samples. An inputPeriod of 0 means unvoiced, which passes through. */
+    void process (float& left, float& right, const PitchTracker&,
+                  double inputPeriod, double outputPeriod, double formantRatio) noexcept;
 
 private:
-    double sampleRate = 44100.0;
-    double minDelay = 4.0, delay = 4.0, oldDelay = 4.0, period = 200.0, maxPeriod = 700.0;
-    int fadeLength = 1, fadeRemaining = 0;
+    void startGrain (const PitchTracker&, double lateness, double inputPeriod,
+                     double outputPeriod, double formantRatio) noexcept;
+    double findCycleOffset (const PitchTracker&, double age, double expectedOffset, double inputPeriod) const noexcept;
+
+    double sampleRate = 44100.0, maxPeriod = 700.0, maxAge = 2000.0;
     std::array<RingBuffer, 2> buffers;
+    SincReader reader;
+
+    bool voiced = false;
+    double markerAge = 0.0;                     // how long ago a fixed place in the waveform cycle was recorded
+    double newDelay = 0.0, oldDelay = 0.0;      // read positions of the two overlapping grains
+    double newRate = 1.0, oldRate = 1.0;
+    double grainPosition = 0.0, grainLength = 200.0;
 };
 
 //==============================================================================
@@ -152,8 +193,8 @@ private:
     PitchShifter shifter;
 
     int targetNote = -1;
-    float detectedNote = -1.0f;
-    float targetCorrection = 0.0f, correction = 0.0f;
+    float detectedNote = -1.0f; // -1 when unvoiced
+    float targetCorrection = 0.0f, correction = 0.0f; // semitones
     float engage = 0.0f;
     float toneAmount = -1.0f;
     int lastRevision = -1;
@@ -196,7 +237,9 @@ private:
 
     double sampleRate = 44100.0;
     std::array<juce::dsp::IIR::Filter<float>, 2> warmth, presence, air;
-    juce::dsp::FirstOrderTPTFilter<float> tapeFilter;
+    juce::dsp::StateVariableTPTFilter<float> phoneHighpass, phoneLowpass;
+    juce::dsp::FirstOrderTPTFilter<float> tapeFilter, dcBlocker;
+    juce::dsp::BallisticsFilter<float> levelFollower;
     float lastAmount = -1.0f;
     int lastRevision = -1;
 };
@@ -269,6 +312,22 @@ private:
 };
 
 //==============================================================================
+/** Turns the reverb and delay down while the voice is present and lets them swell
+    in the gaps, which gives the "throw" heard on modern melodic rap. */
+class ThrowDucker
+{
+public:
+    void prepare (const juce::dsp::ProcessSpec&);
+    void reset() noexcept;
+
+    /** Writes the gain for the effects, based on the dry voice. */
+    void process (const float* left, const float* right, float* gains, int numSamples, float amount) noexcept;
+
+private:
+    juce::dsp::BallisticsFilter<float> fastEnvelope, slowEnvelope;
+};
+
+//==============================================================================
 /** Stereo-linked limiter with instant attack. Sample peaks never exceed the ceiling. */
 class OutputLimiter
 {
@@ -283,15 +342,15 @@ private:
     float gain = 1.0f, releaseCoefficient = 0.0f;
 };
 
-} // namespace aura
+} // namespace axeia
 
 //==============================================================================
-class AuraVocalAudioProcessor final : public juce::AudioProcessor,
+class AxeiaVocalAudioProcessor final : public juce::AudioProcessor,
                                       private juce::AsyncUpdater
 {
 public:
-    AuraVocalAudioProcessor();
-    ~AuraVocalAudioProcessor() override;
+    AxeiaVocalAudioProcessor();
+    ~AxeiaVocalAudioProcessor() override;
 
     //==============================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -397,13 +456,14 @@ private:
     bool stagesAreClear = true;
     double lastBpm = 120.0;
 
-    aura::TuneStage tuneStage;
-    aura::CleanupStage cleanupStage;
-    aura::ToneStage toneStage;
-    aura::CompressorStage compressorStage;
-    aura::ReverbStage reverbStage;
-    aura::PingPongStage pingPongStage;
-    aura::OutputLimiter limiter;
+    axeia::TuneStage tuneStage;
+    axeia::CleanupStage cleanupStage;
+    axeia::ToneStage toneStage;
+    axeia::CompressorStage compressorStage;
+    axeia::ReverbStage reverbStage;
+    axeia::PingPongStage pingPongStage;
+    axeia::ThrowDucker throwDucker;
+    axeia::OutputLimiter limiter;
 
     // Detailed settings: written by any thread as atomics, then smoothed by the
     // audio thread into currentDsp.
@@ -424,5 +484,5 @@ private:
 
     std::atomic<int> pendingPreset { -1 }, currentPreset { -1 };
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AuraVocalAudioProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AxeiaVocalAudioProcessor)
 };

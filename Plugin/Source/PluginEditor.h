@@ -1,6 +1,6 @@
 /*
   ==============================================================================
-    AuraVocal - PluginEditor.h
+    Axeia Vocal - PluginEditor.h
   ==============================================================================
 */
 
@@ -13,7 +13,7 @@
 #include <memory>
 #include <vector>
 
-namespace aura
+namespace axeia
 {
 
 //==============================================================================
@@ -139,7 +139,7 @@ private:
 class FineControl final : public juce::Component
 {
 public:
-    FineControl (AuraVocalAudioProcessor&, float VocalDspSettings::* member, const juce::String& name);
+    FineControl (AxeiaVocalAudioProcessor&, float VocalDspSettings::* member, const juce::String& name);
 
     /** Follows changes made elsewhere, such as loading a preset. */
     void refresh();
@@ -148,7 +148,7 @@ public:
     void resized() override;
 
 private:
-    AuraVocalAudioProcessor& processor;
+    AxeiaVocalAudioProcessor& processor;
     float VocalDspSettings::* member;
     size_t fieldIndex = 0;
     juce::String name;
@@ -162,7 +162,7 @@ class ModulePanel final : public juce::Component
 public:
     static constexpr int numModules = 5;
 
-    explicit ModulePanel (AuraVocalAudioProcessor&);
+    explicit ModulePanel (AxeiaVocalAudioProcessor&);
 
     static juce::String getModuleName (int module);
     void showModule (int module);
@@ -176,16 +176,16 @@ private:
     int currentModule = 0;
 };
 
-} // namespace aura
+} // namespace axeia
 
 //==============================================================================
-class AuraVocalAudioProcessorEditor final : public juce::AudioProcessorEditor,
+class AxeiaVocalAudioProcessorEditor final : public juce::AudioProcessorEditor,
                                             private juce::Timer,
                                             private juce::KeyListener
 {
 public:
-    explicit AuraVocalAudioProcessorEditor (AuraVocalAudioProcessor&);
-    ~AuraVocalAudioProcessorEditor() override;
+    explicit AxeiaVocalAudioProcessorEditor (AxeiaVocalAudioProcessor&);
+    ~AxeiaVocalAudioProcessorEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -211,29 +211,29 @@ private:
     void updateSearch();
     void closeSearch (bool clearText);
     void selectCompareSlot (int slot);
-    aura::OledDisplay::Content createDisplayContent() const;
+    axeia::OledDisplay::Content createDisplayContent() const;
 
     //==============================================================================
-    AuraVocalAudioProcessor& audioProcessor;
+    AxeiaVocalAudioProcessor& audioProcessor;
     CustomLookAndFeel lookAndFeel; // must outlive every component below
 
     Faceplate faceplate;
 
     juce::ComboBox keyBox, scaleBox;
-    aura::PresetMenuButton presetButton;
+    axeia::PresetMenuButton presetButton;
     juce::TextButton compareA { "A" }, compareB { "B" };
 
-    aura::OledDisplay display;
-    std::array<juce::TextButton, aura::ModulePanel::numModules> modulePills;
-    aura::ModulePanel modulePanel;
-    std::array<std::unique_ptr<aura::MacroKnob>, 5> knobs;
+    axeia::OledDisplay display;
+    std::array<juce::TextButton, axeia::ModulePanel::numModules> modulePills;
+    axeia::ModulePanel modulePanel;
+    std::array<std::unique_ptr<axeia::MacroKnob>, 5> knobs;
     juce::ToggleButton bypassButton { "BYPASS" };
-    aura::SearchResults searchResults;
+    axeia::SearchResults searchResults;
 
     juce::AudioProcessorValueTreeState::ComboBoxAttachment keyAttachment, scaleAttachment;
     juce::AudioProcessorValueTreeState::ButtonAttachment bypassAttachment;
 
     int openModule = -1; // -1 when the fine-tune panel is closed
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AuraVocalAudioProcessorEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AxeiaVocalAudioProcessorEditor)
 };

@@ -1,6 +1,6 @@
 /*
   ==============================================================================
-    AuraVocal - CustomLookAndFeel.h
+    Axeia Vocal - CustomLookAndFeel.h
 
     Matte obsidian studio hardware theme. Everything is drawn as vectors, so it
     stays sharp at any window size. Needs JUCE 8 or later.
@@ -14,7 +14,7 @@
 #include <cmath>
 
 //==============================================================================
-namespace AuraColours
+namespace AxeiaColours
 {
     inline const juce::Colour charcoal    { 0xff141619 };
     inline const juce::Colour panel       { 0xff1b1e22 };
@@ -35,7 +35,7 @@ class CustomLookAndFeel final : public juce::LookAndFeel_V4
 public:
     CustomLookAndFeel()
     {
-        using namespace AuraColours;
+        using namespace AxeiaColours;
         const auto clear = juce::Colours::transparentBlack;
 
         setColour (juce::ResizableWindow::backgroundColourId, charcoal);
@@ -102,14 +102,14 @@ public:
             g.fillEllipse (circle (radius * 1.7f));
         }
 
-        g.setColour (on ? colour : AuraColours::outline);
+        g.setColour (on ? colour : AxeiaColours::outline);
         g.fillEllipse (circle (radius));
     }
 
     /** Dropdown style shared by the combo boxes and the preset menu button. */
     static void drawDropdown (juce::Graphics& g, juce::Rectangle<float> area, bool highlighted)
     {
-        using namespace AuraColours;
+        using namespace AxeiaColours;
         area = area.reduced (0.5f);
 
         g.setGradientFill (juce::ColourGradient::vertical (panelLight, area.getY(), panel, area.getBottom()));
@@ -130,7 +130,7 @@ public:
     void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float position,
                            float startAngle, float endAngle, juce::Slider& slider) override
     {
-        using namespace AuraColours;
+        using namespace AxeiaColours;
         const auto area = juce::Rectangle<int> (x, y, width, height).toFloat();
         const auto centre = area.getCentre();
         const auto radius = juce::jmin (area.getWidth(), area.getHeight()) * 0.5f - 6.0f;
@@ -223,7 +223,7 @@ public:
     void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float position,
                            float minPosition, float maxPosition, juce::Slider::SliderStyle style, juce::Slider& slider) override
     {
-        using namespace AuraColours;
+        using namespace AxeiaColours;
 
         if (style != juce::Slider::LinearHorizontal)
         {
@@ -265,7 +265,7 @@ public:
     void drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour&,
                                bool highlighted, bool down) override
     {
-        using namespace AuraColours;
+        using namespace AxeiaColours;
         const auto area = button.getLocalBounds().toFloat().reduced (1.0f);
         const auto corner = juce::jmin (area.getHeight() * 0.5f, 14.0f);
         const auto on = button.getToggleState();
@@ -289,7 +289,7 @@ public:
     /** The only ToggleButton in the plugin is BYPASS, drawn as a rocker switch. */
     void drawToggleButton (juce::Graphics& g, juce::ToggleButton& button, bool highlighted, bool down) override
     {
-        using namespace AuraColours;
+        using namespace AxeiaColours;
         auto area = button.getLocalBounds().toFloat();
         const auto bypassed = button.getToggleState();
         const auto colour = bypassed ? warning : emerald;
@@ -351,8 +351,8 @@ public:
 
     void drawPopupMenuBackground (juce::Graphics& g, int width, int height) override
     {
-        g.fillAll (AuraColours::panel);
-        g.setColour (AuraColours::goldDark);
+        g.fillAll (AxeiaColours::panel);
+        g.setColour (AxeiaColours::goldDark);
         g.drawRect (0, 0, width, height);
     }
 
@@ -373,13 +373,13 @@ public:
         if (dynamic_cast<juce::Label*> (editor.getParentComponent()) != nullptr)
             return;
 
-        g.setColour (editor.hasKeyboardFocus (true) ? AuraColours::emerald : AuraColours::outline);
+        g.setColour (editor.hasKeyboardFocus (true) ? AxeiaColours::emerald : AxeiaColours::outline);
         g.drawRoundedRectangle (juce::Rectangle<int> (width, height).toFloat().reduced (0.5f), (float) height * 0.5f, 1.0f);
     }
 
     void drawCornerResizer (juce::Graphics& g, int width, int height, bool over, bool dragging) override
     {
-        g.setColour (AuraColours::gold.withAlpha (over || dragging ? 0.9f : 0.4f));
+        g.setColour (AxeiaColours::gold.withAlpha (over || dragging ? 0.9f : 0.4f));
 
         for (const auto offset : { 0.35f, 0.6f })
             g.drawLine ((float) width * offset, (float) height - 2.0f, (float) width - 2.0f, (float) height * offset, 1.2f);

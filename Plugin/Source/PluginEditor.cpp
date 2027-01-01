@@ -1,6 +1,6 @@
 /*
   ==============================================================================
-    AuraVocal - PluginEditor.cpp
+    Axeia Vocal - PluginEditor.cpp
   ==============================================================================
 */
 
@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace aura
+namespace axeia
 {
 
 namespace
@@ -119,6 +119,12 @@ namespace
     }
 
     //==============================================================================
+    bool isPercentage (float VocalDspSettings::* member)
+    {
+        using S = VocalDspSettings;
+        return member == &S::doublerMix || member == &S::phoneMix || member == &S::delayFeedback || member == &S::throwAmount;
+    }
+
     juce::String formatDspValue (float VocalDspSettings::* member, double value)
     {
         using S = VocalDspSettings;
@@ -139,7 +145,7 @@ namespace
             }
         }
 
-        if (member == &S::doublerMix || member == &S::delayFeedback)
+        if (isPercentage (member))
             return juce::String (juce::roundToInt (value * 100.0)) + " %";
 
         if (member == &S::highpassHz || member == &S::reverbToneHz)
@@ -148,6 +154,7 @@ namespace
         if (member == &S::retuneMs || member == &S::attackMs || member == &S::releaseMs)
             return juce::String (value, value < 10.0 ? 1 : 0) + " ms";
 
+        if (member == &S::formantShift)     return (value > 0.04 ? "+" : "") + juce::String (value, 1) + " st";
         if (member == &S::reverbSeconds)    return juce::String (value, 1) + " s";
         if (member == &S::ratio)            return juce::String (value, 1) + ":1";
         if (member == &S::saturationDrive)  return juce::String (value, 1);
@@ -242,7 +249,7 @@ void LevelMeter::update (float leftPeak, float rightPeak)
 
 void LevelMeter::paint (juce::Graphics& g)
 {
-    using namespace AuraColours;
+    using namespace AxeiaColours;
     auto area = getLocalBounds().toFloat();
 
     g.setFont (CustomLookAndFeel::font (12.0f, true, 0.08f));
@@ -278,7 +285,7 @@ OledDisplay::OledDisplay()
     search.setComponentID ("search");
     search.setTitle ("Search presets");
     search.setFont (CustomLookAndFeel::font (15.0f));
-    search.setTextToShowWhenEmpty ("Search artist, genre or style, e.g. Flow G, hugot, dark trap", AuraColours::textDim);
+    search.setTextToShowWhenEmpty ("Search artist, genre or style, e.g. Flow G, hugot, dark trap", AxeiaColours::textDim);
     search.setInputRestrictions (80);
     search.setIndents (14, 0);
     search.setJustification (juce::Justification::centredLeft);
@@ -308,7 +315,7 @@ void OledDisplay::resized()
 
 void OledDisplay::paint (juce::Graphics& g)
 {
-    using namespace AuraColours;
+    using namespace AxeiaColours;
     const auto frame = getLocalBounds().toFloat();
 
     g.setGradientFill ({ gold, frame.getTopLeft(), goldDark, frame.getBottomRight(), false });
@@ -439,7 +446,7 @@ void SearchResults::mouseWheelMove (const juce::MouseEvent& event, const juce::M
 
 void SearchResults::paint (juce::Graphics& g)
 {
-    using namespace AuraColours;
+    using namespace AxeiaColours;
     g.setColour (panel);
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
     g.setColour (goldDark);
@@ -502,7 +509,7 @@ void PresetMenuButton::paintButton (juce::Graphics& g, bool highlighted, bool)
 {
     CustomLookAndFeel::drawDropdown (g, getLocalBounds().toFloat(), highlighted);
     g.setFont (CustomLookAndFeel::font (15.0f, true));
-    g.setColour (AuraColours::text);
+    g.setColour (AxeiaColours::text);
     g.drawText (getButtonText(), getLocalBounds().withTrimmedLeft (10).withTrimmedRight (26), juce::Justification::centredLeft);
 }
 
@@ -532,12 +539,12 @@ void MacroKnob::resized()
 void MacroKnob::paint (juce::Graphics& g)
 {
     g.setFont (CustomLookAndFeel::font (14.0f, true, 0.1f));
-    g.setColour (AuraColours::text);
+    g.setColour (AxeiaColours::text);
     g.drawText (name, getLocalBounds().removeFromTop (20), juce::Justification::centred);
 }
 
 //==============================================================================
-FineControl::FineControl (AuraVocalAudioProcessor& p, float VocalDspSettings::* memberToControl, const juce::String& controlName)
+FineControl::FineControl (AxeiaVocalAudioProcessor& p, float VocalDspSettings::* memberToControl, const juce::String& controlName)
     : processor (p), member (memberToControl), name (controlName),
       slider (juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight)
 {
@@ -548,7 +555,6 @@ FineControl::FineControl (AuraVocalAudioProcessor& p, float VocalDspSettings::* 
 
     const auto& field = vocalDspFields[fieldIndex];
     const auto isNoteValue = member == &S::delayBeats;
-    const auto isPercentage = member == &S::doublerMix || member == &S::delayFeedback;
 
     juce::NormalisableRange<double> range (field.minimum, field.maximum, isNoteValue ? 0.25 : 0.0);
 
@@ -562,7 +568,7 @@ FineControl::FineControl (AuraVocalAudioProcessor& p, float VocalDspSettings::* 
     slider.setTextBoxStyle (juce::Slider::TextBoxRight, isNoteValue, 66, 20);
     slider.textFromValueFunction = [m = member] (double value) { return formatDspValue (m, value); };
 
-    if (isPercentage)
+    if (isPercentage (member))
         slider.valueFromTextFunction = [] (const juce::String& text) { return text.getDoubleValue() * 0.01; };
 
     slider.onValueChange = [this]
@@ -598,12 +604,12 @@ void FineControl::resized()
 void FineControl::paint (juce::Graphics& g)
 {
     g.setFont (CustomLookAndFeel::font (13.0f));
-    g.setColour (AuraColours::textDim);
+    g.setColour (AxeiaColours::textDim);
     g.drawText (name, getLocalBounds().removeFromTop (16).withTrimmedLeft (6), juce::Justification::centredLeft);
 }
 
 //==============================================================================
-ModulePanel::ModulePanel (AuraVocalAudioProcessor& processor)
+ModulePanel::ModulePanel (AxeiaVocalAudioProcessor& processor)
 {
     using S = VocalDspSettings;
     struct Item { int module; float S::* member; const char* name; };
@@ -611,11 +617,13 @@ ModulePanel::ModulePanel (AuraVocalAudioProcessor& processor)
     static constexpr std::array<Item, vocalDspFields.size()> items
     { {
         { 0, &S::retuneMs,        "Retune speed" },
+        { 0, &S::formantShift,    "Formant shift" },
         { 0, &S::formantDb,       "Formant lift" },
         { 0, &S::doublerMix,      "Doubler" },
         { 1, &S::highpassHz,      "High-pass" },
         { 1, &S::deEssDb,         "De-esser" },
         { 2, &S::warmthDb,        "Warmth" },
+        { 2, &S::phoneMix,        "Telephone" },
         { 2, &S::presenceDb,      "Presence" },
         { 2, &S::airDb,           "Air" },
         { 2, &S::saturationDrive, "Tape drive" },
@@ -626,7 +634,8 @@ ModulePanel::ModulePanel (AuraVocalAudioProcessor& processor)
         { 4, &S::reverbSeconds,   "Reverb decay" },
         { 4, &S::reverbToneHz,    "Reverb tone" },
         { 4, &S::delayBeats,      "Delay time" },
-        { 4, &S::delayFeedback,   "Delay feedback" }
+        { 4, &S::delayFeedback,   "Delay feedback" },
+        { 4, &S::throwAmount,     "Throw" }
     } };
 
     for (const auto& item : items)
@@ -677,7 +686,7 @@ void ModulePanel::resized()
 
 void ModulePanel::paint (juce::Graphics& g)
 {
-    using namespace AuraColours;
+    using namespace AxeiaColours;
     const auto area = getLocalBounds().toFloat().reduced (0.5f);
     g.setColour (panel);
     g.fillRoundedRectangle (area, 7.0f);
@@ -700,22 +709,22 @@ void ModulePanel::paint (juce::Graphics& g)
     g.drawText (hints[(size_t) currentModule], title, juce::Justification::centredRight);
 }
 
-} // namespace aura
+} // namespace axeia
 
 //==============================================================================
-AuraVocalAudioProcessorEditor::AuraVocalAudioProcessorEditor (AuraVocalAudioProcessor& p)
+AxeiaVocalAudioProcessorEditor::AxeiaVocalAudioProcessorEditor (AxeiaVocalAudioProcessor& p)
     : AudioProcessorEditor (p),
       audioProcessor (p),
       modulePanel (p),
       keyAttachment ([&] () -> juce::AudioProcessorValueTreeState&
                      {
                          // Items must exist before the attachments select one.
-                         keyBox.addItemList (aura::getKeyNames(), 1);
-                         scaleBox.addItemList (aura::getScaleNames(), 1);
+                         keyBox.addItemList (axeia::getKeyNames(), 1);
+                         scaleBox.addItemList (axeia::getScaleNames(), 1);
                          return p.apvts;
-                     }(), aura::ParamID::key, keyBox),
-      scaleAttachment (p.apvts, aura::ParamID::scale, scaleBox),
-      bypassAttachment (p.apvts, aura::ParamID::bypass, bypassButton)
+                     }(), axeia::ParamID::key, keyBox),
+      scaleAttachment (p.apvts, axeia::ParamID::scale, scaleBox),
+      bypassAttachment (p.apvts, axeia::ParamID::bypass, bypassButton)
 {
     setLookAndFeel (&lookAndFeel);
     setOpaque (true);
@@ -747,10 +756,10 @@ AuraVocalAudioProcessorEditor::AuraVocalAudioProcessorEditor (AuraVocalAudioProc
     display.search.addKeyListener (this);
 
     // Modules
-    for (int i = 0; i < aura::ModulePanel::numModules; ++i)
+    for (int i = 0; i < axeia::ModulePanel::numModules; ++i)
     {
         auto& pill = modulePills[(size_t) i];
-        pill.setButtonText (aura::ModulePanel::getModuleName (i));
+        pill.setButtonText (axeia::ModulePanel::getModuleName (i));
         pill.setComponentID ("module" + juce::String (i));
         pill.onClick = [this, i] { setOpenModule (openModule == i ? -1 : i); };
         faceplate.addAndMakeVisible (pill);
@@ -759,12 +768,12 @@ AuraVocalAudioProcessorEditor::AuraVocalAudioProcessorEditor (AuraVocalAudioProc
     faceplate.addChildComponent (modulePanel);
 
     // Knobs and bypass
-    namespace ID = aura::ParamID;
-    knobs[0] = std::make_unique<aura::MacroKnob> (p.apvts, ID::tune,        "TUNE");
-    knobs[1] = std::make_unique<aura::MacroKnob> (p.apvts, ID::clarity,     "CLARITY");
-    knobs[2] = std::make_unique<aura::MacroKnob> (p.apvts, ID::compression, "COMPRESSION");
-    knobs[3] = std::make_unique<aura::MacroKnob> (p.apvts, ID::reverb,      "REVERB");
-    knobs[4] = std::make_unique<aura::MacroKnob> (p.apvts, ID::delay,       "DELAY");
+    namespace ID = axeia::ParamID;
+    knobs[0] = std::make_unique<axeia::MacroKnob> (p.apvts, ID::tune,        "TUNE");
+    knobs[1] = std::make_unique<axeia::MacroKnob> (p.apvts, ID::clarity,     "CLARITY");
+    knobs[2] = std::make_unique<axeia::MacroKnob> (p.apvts, ID::compression, "COMPRESSION");
+    knobs[3] = std::make_unique<axeia::MacroKnob> (p.apvts, ID::reverb,      "REVERB");
+    knobs[4] = std::make_unique<axeia::MacroKnob> (p.apvts, ID::delay,       "DELAY");
 
     for (auto& knob : knobs)
         faceplate.addAndMakeVisible (*knob);
@@ -786,7 +795,7 @@ AuraVocalAudioProcessorEditor::AuraVocalAudioProcessorEditor (AuraVocalAudioProc
     for (auto& peak : audioProcessor.meters.outputPeaks)  peak.store (0.0f);
 
     timerCallback();
-    startTimerHz (aura::refreshRateHz);
+    startTimerHz (axeia::refreshRateHz);
 
     // Read first: the calls below resize the window, which overwrites the saved width.
     const auto savedWidth = audioProcessor.editorWidth.load();
@@ -799,7 +808,7 @@ AuraVocalAudioProcessorEditor::AuraVocalAudioProcessorEditor (AuraVocalAudioProc
     setSize (width, juce::roundToInt (width * (double) baseHeight / baseWidth));
 }
 
-AuraVocalAudioProcessorEditor::~AuraVocalAudioProcessorEditor()
+AxeiaVocalAudioProcessorEditor::~AxeiaVocalAudioProcessorEditor()
 {
     stopTimer();
     juce::PopupMenu::dismissAllActiveMenus();
@@ -809,20 +818,20 @@ AuraVocalAudioProcessorEditor::~AuraVocalAudioProcessorEditor()
 }
 
 //==============================================================================
-void AuraVocalAudioProcessorEditor::paint (juce::Graphics& g)
+void AxeiaVocalAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (AuraColours::charcoal);
+    g.fillAll (AxeiaColours::charcoal);
 }
 
-void AuraVocalAudioProcessorEditor::resized()
+void AxeiaVocalAudioProcessorEditor::resized()
 {
     faceplate.setTransform (juce::AffineTransform::scale ((float) getWidth() / baseWidth, (float) getHeight() / baseHeight));
     audioProcessor.editorWidth.store (getWidth());
 }
 
-void AuraVocalAudioProcessorEditor::Faceplate::paint (juce::Graphics& g)
+void AxeiaVocalAudioProcessorEditor::Faceplate::paint (juce::Graphics& g)
 {
-    using namespace AuraColours;
+    using namespace AxeiaColours;
     const auto width = (float) getWidth(), height = (float) getHeight();
 
     g.fillAll (charcoal);
@@ -846,39 +855,47 @@ void AuraVocalAudioProcessorEditor::Faceplate::paint (juce::Graphics& g)
     g.setGradientFill (goldLine);
     g.fillRect (0.0f, 47.0f, width, 1.5f);
 
-    const auto logoFont = CustomLookAndFeel::font (20.0f, true, 0.08f);
+    const auto logoFont = CustomLookAndFeel::font (19.0f, true, 0.06f);
     g.setFont (logoFont);
     g.setColour (gold);
-    g.drawText ("AURA", 18, 0, 80, 47, juce::Justification::centredLeft);
+    g.drawText ("AXEIA", 16, 5, 80, 22, juce::Justification::centredLeft);
     g.setColour (text);
-    g.drawText ("VOCAL", 18 + juce::roundToInt (juce::GlyphArrangement::getStringWidth (logoFont, "AURA")), 0, 90, 47,
+    g.drawText ("VOCAL", 22 + juce::roundToInt (juce::GlyphArrangement::getStringWidth (logoFont, "AXEIA")), 5, 90, 22,
                 juce::Justification::centredLeft);
+
+    g.setFont (CustomLookAndFeel::font (12.0f));
+    g.setColour (textDim);
+    g.drawText ("by " JucePlugin_Manufacturer, 16, 26, 150, 16, juce::Justification::centredLeft);
+
+    // Footer
+    g.drawText (JucePlugin_Name " " JucePlugin_VersionString, 16, 483, 200, 14, juce::Justification::centredLeft);
+    g.drawText (JucePlugin_Manufacturer, 620, 483, 206, 14, juce::Justification::centredRight);
 
     g.setFont (CustomLookAndFeel::font (12.0f, true, 0.06f));
     g.setColour (textDim);
-    g.drawText ("KEY",   160, 0, 30, 47, juce::Justification::centredLeft);
-    g.drawText ("SCALE", 264, 0, 46, 47, juce::Justification::centredLeft);
+    g.drawText ("KEY",   174, 0, 30, 47, juce::Justification::centredLeft);
+    g.drawText ("SCALE", 276, 0, 46, 47, juce::Justification::centredLeft);
     g.drawText ("A/B",   742, 0, 28, 47, juce::Justification::centredLeft);
 }
 
-void AuraVocalAudioProcessorEditor::layoutFaceplate()
+void AxeiaVocalAudioProcessorEditor::layoutFaceplate()
 {
     faceplate.setBounds (0, 0, baseWidth, baseHeight);
 
-    keyBox.setBounds (190, 10, 62, 28);
-    scaleBox.setBounds (310, 10, 144, 28);
-    presetButton.setBounds (470, 10, 256, 28);
+    keyBox.setBounds (204, 10, 60, 28);
+    scaleBox.setBounds (322, 10, 142, 28);
+    presetButton.setBounds (478, 10, 250, 28);
     compareA.setBounds (772, 10, 36, 28);
     compareB.setBounds (808, 10, 36, 28);
 
-    auto area = juce::Rectangle<int> (baseWidth, baseHeight).reduced (16, 0).withTrimmedTop (57).withTrimmedBottom (8);
+    auto area = juce::Rectangle<int> (baseWidth, baseHeight).reduced (16, 0).withTrimmedTop (57).withTrimmedBottom (18); // footer
     display.setBounds (area.removeFromTop (138));
     searchResults.setBounds (display.getBounds().reduced (68, 0).withY (display.getY() + 39)
                                  .withHeight (searchResults.getIdealHeight()));
     area.removeFromTop (9);
 
     auto pillRow = area.removeFromTop (30);
-    const auto pillWidth = (pillRow.getWidth() - 4 * 8) / aura::ModulePanel::numModules;
+    const auto pillWidth = (pillRow.getWidth() - 4 * 8) / axeia::ModulePanel::numModules;
 
     for (auto& pill : modulePills)
     {
@@ -906,7 +923,7 @@ void AuraVocalAudioProcessorEditor::layoutFaceplate()
 }
 
 //==============================================================================
-void AuraVocalAudioProcessorEditor::setOpenModule (int module)
+void AxeiaVocalAudioProcessorEditor::setOpenModule (int module)
 {
     openModule = module;
 
@@ -920,13 +937,13 @@ void AuraVocalAudioProcessorEditor::setOpenModule (int module)
     layoutFaceplate();
 }
 
-void AuraVocalAudioProcessorEditor::selectCompareSlot (int slot)
+void AxeiaVocalAudioProcessorEditor::selectCompareSlot (int slot)
 {
     audioProcessor.selectCompareSlot (slot);
     timerCallback();
 }
 
-void AuraVocalAudioProcessorEditor::showPresetMenu()
+void AxeiaVocalAudioProcessorEditor::showPresetMenu()
 {
     closeSearch (true);
 
@@ -967,14 +984,14 @@ void AuraVocalAudioProcessorEditor::showPresetMenu()
     addCategory();
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (presetButton).withDeletionCheck (*this),
-                        [safeThis = juce::Component::SafePointer<AuraVocalAudioProcessorEditor> (this)] (int result)
+                        [safeThis = juce::Component::SafePointer<AxeiaVocalAudioProcessorEditor> (this)] (int result)
                         {
                             if (safeThis != nullptr && result > 0)
                                 safeThis->loadPreset (result - 1);
                         });
 }
 
-void AuraVocalAudioProcessorEditor::loadPreset (int index)
+void AxeiaVocalAudioProcessorEditor::loadPreset (int index)
 {
     if (index < 0)
         return;
@@ -985,7 +1002,7 @@ void AuraVocalAudioProcessorEditor::loadPreset (int index)
 }
 
 //==============================================================================
-void AuraVocalAudioProcessorEditor::updateSearch()
+void AxeiaVocalAudioProcessorEditor::updateSearch()
 {
     const auto query = display.search.getText();
 
@@ -995,10 +1012,10 @@ void AuraVocalAudioProcessorEditor::updateSearch()
         return;
     }
 
-    auto results = aura::PresetSearch::find (query);
+    auto results = axeia::PresetSearch::find (query);
 
     // Typing an artist's full name loads the preset straight away.
-    if (! results.empty() && aura::PresetSearch::isExactName (query, results.front())
+    if (! results.empty() && axeia::PresetSearch::isExactName (query, results.front())
         && results.front() != audioProcessor.getCurrentArtistPreset())
     {
         audioProcessor.loadArtistPreset (results.front());
@@ -1010,7 +1027,7 @@ void AuraVocalAudioProcessorEditor::updateSearch()
     searchResults.setVisible (true);
 }
 
-void AuraVocalAudioProcessorEditor::closeSearch (bool clearText)
+void AxeiaVocalAudioProcessorEditor::closeSearch (bool clearText)
 {
     searchResults.setVisible (false);
 
@@ -1021,7 +1038,7 @@ void AuraVocalAudioProcessorEditor::closeSearch (bool clearText)
         display.search.giveAwayKeyboardFocus();
 }
 
-bool AuraVocalAudioProcessorEditor::keyPressed (const juce::KeyPress& key, juce::Component*)
+bool AxeiaVocalAudioProcessorEditor::keyPressed (const juce::KeyPress& key, juce::Component*)
 {
     if (! searchResults.isVisible())
         return false;
@@ -1032,7 +1049,7 @@ bool AuraVocalAudioProcessorEditor::keyPressed (const juce::KeyPress& key, juce:
     return false;
 }
 
-void AuraVocalAudioProcessorEditor::mouseDown (const juce::MouseEvent& event)
+void AxeiaVocalAudioProcessorEditor::mouseDown (const juce::MouseEvent& event)
 {
     const auto* clicked = event.originalComponent;
     const auto isInside = [clicked] (const juce::Component& component)
@@ -1052,13 +1069,13 @@ void AuraVocalAudioProcessorEditor::mouseDown (const juce::MouseEvent& event)
 }
 
 //==============================================================================
-aura::OledDisplay::Content AuraVocalAudioProcessorEditor::createDisplayContent() const
+axeia::OledDisplay::Content AxeiaVocalAudioProcessorEditor::createDisplayContent() const
 {
     using S = VocalDspSettings;
     const auto separator = juce::String::fromUTF8 ("  \xC2\xB7  ");
     const auto index = audioProcessor.getCurrentArtistPreset();
 
-    aura::OledDisplay::Content content;
+    axeia::OledDisplay::Content content;
     content.edited = ! audioProcessor.matchesCurrentArtistPreset();
 
     if (index >= 0)
@@ -1089,10 +1106,17 @@ aura::OledDisplay::Content AuraVocalAudioProcessorEditor::createDisplayContent()
         while (vocalDspFields[i].member != member)
             ++i;
 
-        return aura::formatDspValue (member, audioProcessor.getDspValue (i));
+        return axeia::formatDspValue (member, audioProcessor.getDspValue (i));
     };
 
-    content.chain = juce::StringArray { "Retune " + value (&S::retuneMs),
+    // The retune time depends on the TUNE knob, so show the one in use.
+    VocalDspSettings tuneDsp;
+    tuneDsp.retuneMs = audioProcessor.getDspValue (0);
+    static_assert (vocalDspFields[0].member == &S::retuneMs);
+    const auto tune = audioProcessor.apvts.getRawParameterValue (axeia::ParamID::tune)->load() * 0.01f;
+
+    content.chain = juce::StringArray { tune > 0.0f ? "Retune " + axeia::formatDspValue (&S::retuneMs, axeia::getRetuneMs (tune, tuneDsp))
+                                                    : juce::String ("Tune off"),
                                         "HPF " + value (&S::highpassHz),
                                         "Air " + value (&S::airDb),
                                         "Comp " + value (&S::ratio),
@@ -1100,12 +1124,12 @@ aura::OledDisplay::Content AuraVocalAudioProcessorEditor::createDisplayContent()
                                         "Delay " + value (&S::delayBeats) }.joinIntoString (separator);
 
     const auto& meters = audioProcessor.meters;
-    content.status = "Note " + aura::getNoteName (meters.detectedNote.load())
+    content.status = "Note " + axeia::getNoteName (meters.detectedNote.load())
                    + separator + "GR " + juce::String (std::abs (meters.gainReductionDb.load()), 1) + " dB";
     return content;
 }
 
-void AuraVocalAudioProcessorEditor::timerCallback()
+void AxeiaVocalAudioProcessorEditor::timerCallback()
 {
     auto& meters = audioProcessor.meters;
     display.inputMeter.update (meters.inputPeaks[0].exchange (0.0f), meters.inputPeaks[1].exchange (0.0f));

@@ -1,4 +1,4 @@
-# Builds the AuraVocal installers for Windows and macOS.
+# Builds the Axeia Vocal installers for Windows and macOS.
 # To download them: open the finished run on the Actions tab and scroll to "Artifacts".
 
 name: Build installers
@@ -51,8 +51,8 @@ jobs:
       - name: Upload the installer
         uses: actions/upload-artifact@v4
         with:
-          name: AuraVocal_Windows_Setup
-          path: Installer/Output/AuraVocal_Windows_Setup.exe
+          name: AxeiaVocal_Windows_Setup
+          path: Installer/Output/AxeiaVocal_Windows_Setup.exe
           if-no-files-found: error
 
   macos:
@@ -79,6 +79,6 @@ jobs:
       - name: Upload the installer
         uses: actions/upload-artifact@v4
         with:
-          name: AuraVocal_macOS_Installer
-          path: Installer/Output/AuraVocal_macOS_Installer.pkg
+          name: AxeiaVocal_macOS_Installer
+          path: Installer/Output/AxeiaVocal_macOS_Installer.pkg
           if-no-files-found: error

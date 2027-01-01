@@ -1,6 +1,6 @@
 /*
   ==============================================================================
-    AuraVocal - PluginProcessor.cpp
+    Axeia Vocal - PluginProcessor.cpp
 
     Real-time rules for everything reached from processBlock(): no allocation,
     no locks, no system calls. All memory is allocated in prepareToPlay().
@@ -13,7 +13,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace aura
+namespace axeia
 {
 
 using FilterDesign = juce::dsp::IIR::ArrayCoefficients<float>;
@@ -98,6 +98,18 @@ juce::StringArray getScaleNames()
     return { "Chromatic", "Major", "Minor", "Harmonic Minor", "Major Pentatonic", "Minor Pentatonic" };
 }
 
+float getRetuneMs (float amount, const VocalDspSettings& dsp) noexcept
+{
+    constexpr auto slowest = 150.0f, hardTuneStart = 0.8f, hardTuneMs = 5.0f;
+
+    // Natural at low settings, then hard tune from 80%, which reaches the preset's
+    // own time (0 to 5 ms) at 100%.
+    if (amount < hardTuneStart)
+        return slowest * std::pow (hardTuneMs / slowest, amount / hardTuneStart);
+
+    return mix (hardTuneMs, dsp.retuneMs, (amount - hardTuneStart) / (1.0f - hardTuneStart));
+}
+
 //==============================================================================
 void RingBuffer::prepare (int minimumSize)
 {
@@ -118,23 +130,6 @@ float RingBuffer::readLinear (float delaySamples) const noexcept
     return mix (read (whole), read (whole + 1), delaySamples - (float) whole);
 }
 
-float RingBuffer::readHermite (double delaySamples) const noexcept
-{
-    const auto whole = (int) delaySamples;
-    const auto t = (float) (delaySamples - whole);
-
-    const auto xm1 = read (whole - 1);
-    const auto x0  = read (whole);
-    const auto x1  = read (whole + 1);
-    const auto x2  = read (whole + 2);
-
-    const auto c1 = 0.5f * (x1 - xm1);
-    const auto c2 = xm1 - 2.5f * x0 + 2.0f * x1 - 0.5f * x2;
-    const auto c3 = 0.5f * (x2 - xm1) + 1.5f * (x0 - x1);
-
-    return ((c3 * t + c2) * t + c1) * t + x0;
-}
-
 //==============================================================================
 void PitchTracker::prepare (double newSampleRate)
 {
@@ -144,11 +139,11 @@ void PitchTracker::prepare (double newSampleRate)
     const auto decimatedRate = sampleRate / decimation;
     minLag = juce::jmax (2, (int) (decimatedRate / maxFrequency));
     maxLag = (int) std::ceil (decimatedRate / minFrequency) + 1;
-    windowLength = (int) (decimatedRate * 0.018);
+    windowLength = (int) (decimatedRate * 0.016);
     hopSize = juce::jmax (1, (int) (sampleRate * 0.005));
 
     const auto frameLength = (windowLength + maxLag + 3) * decimation;
-    history.prepare (frameLength);
+    history.prepare (juce::jmax (frameLength, (int) (5.0 * sampleRate / minFrequency))); // the shifter looks further back
     frame.assign ((size_t) frameLength, 0.0f);
     difference.assign ((size_t) maxLag + 2, 0.0f);
 
@@ -180,6 +175,7 @@ bool PitchTracker::pushSample (float monoSample) noexcept
 
 void PitchTracker::analyse() noexcept
 {
+    const auto previousFrequency = frequency;
     frequency = 0.0f;
 
     for (size_t i = 0; i < frame.size(); ++i)
@@ -208,18 +204,37 @@ void PitchTracker::analyse() noexcept
         difference[(size_t) lag] = runningSum > 0.0f ? sum * (float) lag / runningSum : 1.0f;
     }
 
-    constexpr auto threshold = 0.15f;
+    constexpr auto startThreshold = 0.15f, holdThreshold = 0.35f;
     int coarseLag = 0;
 
-    for (int lag = minLag; lag <= maxLag; ++lag)
+    const auto findDipFrom = [this] (int lag) noexcept
     {
-        if (difference[(size_t) lag] < threshold)
-        {
-            while (lag < maxLag && difference[(size_t) lag + 1] < difference[(size_t) lag])
-                ++lag;
+        while (lag < maxLag && difference[(size_t) lag + 1] < difference[(size_t) lag])
+            ++lag;
 
-            coarseLag = lag;
-            break;
+        return lag;
+    };
+
+    for (int lag = minLag; lag <= maxLag && coarseLag == 0; ++lag)
+        if (difference[(size_t) lag] < startThreshold)
+            coarseLag = findDipFrom (lag);
+
+    // Breathy or rough singing gives a weaker match. Once a note is running, accept
+    // that too, as long as the pitch is close to the previous one.
+    if (coarseLag == 0 && previousFrequency > 0.0f)
+    {
+        const auto previousLag = (float) (sampleRate / decimation) / previousFrequency;
+        const auto first = juce::jmax (minLag, (int) (previousLag * 0.84f));
+        const auto last  = juce::jmin (maxLag, (int) std::ceil (previousLag * 1.19f));
+        auto bestDifference = holdThreshold;
+
+        for (int lag = first; lag <= last; ++lag)
+        {
+            if (difference[(size_t) lag] < bestDifference)
+            {
+                bestDifference = difference[(size_t) lag];
+                coarseLag = lag;
+            }
         }
     }
 
@@ -268,17 +283,58 @@ void PitchTracker::analyse() noexcept
 }
 
 //==============================================================================
+SincReader::SincReader()
+{
+    table.resize ((size_t) ((numPhases + 1) * numTaps));
+
+    for (int phase = 0; phase <= numPhases; ++phase)
+    {
+        auto* row = table.data() + phase * numTaps;
+        auto sum = 0.0;
+
+        for (int tap = 0; tap < numTaps; ++tap)
+        {
+            // Distance from the read position, which lies between the two middle taps.
+            const auto x = tap - (numTaps / 2 - 1) - (double) phase / numPhases;
+            const auto sinc = std::abs (x) < 1.0e-9 ? 1.0 : std::sin (juce::MathConstants<double>::pi * x)
+                                                                / (juce::MathConstants<double>::pi * x);
+            const auto window = std::cos (juce::MathConstants<double>::halfPi * x / (numTaps / 2));
+            const auto value = sinc * window * window;
+            row[tap] = (float) value;
+            sum += value;
+        }
+
+        for (int tap = 0; tap < numTaps; ++tap)
+            row[tap] = (float) (row[tap] / sum);
+    }
+}
+
+float SincReader::read (const RingBuffer& buffer, double delaySamples) const noexcept
+{
+    const auto whole = (int) delaySamples;
+    const auto phase = (delaySamples - whole) * numPhases;
+    const auto row = (int) phase;
+    const auto fraction = (float) (phase - row);
+    const auto* a = table.data() + row * numTaps;
+    const auto* b = a + numTaps;
+    const auto first = whole - (numTaps / 2 - 1);
+    auto sum = 0.0f;
+
+    for (int tap = 0; tap < numTaps; ++tap)
+        sum += buffer.read (first + tap) * mix (a[tap], b[tap], fraction);
+
+    return sum;
+}
+
+//==============================================================================
 void PitchShifter::prepare (double newSampleRate)
 {
     sampleRate = newSampleRate;
     maxPeriod = sampleRate / 65.0;
-    fadeLength = juce::jmax (8, (int) (sampleRate * 0.003));
-
-    // Leaves room for the outgoing tap to keep moving forward during a crossfade.
-    minDelay = 2.0 + 0.3 * fadeLength;
+    maxAge = 4.0 * maxPeriod;
 
     for (auto& buffer : buffers)
-        buffer.prepare ((int) (minDelay + 3.0 * maxPeriod) + fadeLength);
+        buffer.prepare ((int) maxAge + 2 * SincReader::numTaps);
 
     reset();
 }
@@ -288,49 +344,158 @@ void PitchShifter::reset() noexcept
     for (auto& buffer : buffers)
         buffer.clear();
 
-    delay = oldDelay = minDelay;
-    fadeRemaining = 0;
-    period = sampleRate * 0.005;
+    markerAge = newDelay = oldDelay = SincReader::minimumDelay + 1.0;
+    voiced = false;
+    newRate = oldRate = 1.0;
+    grainPosition = 0.0;
+    grainLength = sampleRate * 0.005;
 }
 
-void PitchShifter::setPeriod (float periodSamples) noexcept
+double PitchShifter::findCycleOffset (const PitchTracker& tracker, double age, double expectedOffset,
+                                      double inputPeriod) const noexcept
 {
-    period = juce::jlimit (16.0, maxPeriod, (double) periodSamples);
+    // The detected period is a few milliseconds old, so the whole number of cycles is
+    // refined here by matching the waveform around both positions.
+    const auto& history = tracker.getHistory();
+    const auto base = (int) age;
+    const auto length = (int) inputPeriod;
+    const auto stride = juce::jmax (1, tracker.getDecimation() / 4);
+    const auto centre = juce::roundToInt (expectedOffset);
+    const auto radius = juce::jmax (3, (int) std::ceil (0.07 * std::abs (expectedOffset)));
+    const auto highest = history.getSize() - length - 2;
+
+    const auto similarity = [&] (int offset) noexcept
+    {
+        const auto other = base - offset;
+
+        if (other < 0 || other > highest || base > highest)
+            return -1.0f;
+
+        auto product = 0.0f, energy = 1.0e-9f;
+
+        for (int i = 0; i < length; i += stride)
+        {
+            const auto y = history.read (other + i);
+            product += history.read (base + i) * y;
+            energy += y * y;
+        }
+
+        return product / std::sqrt (energy);
+    };
+
+    auto best = centre;
+    auto bestSimilarity = similarity (centre);
+
+    const auto search = [&] (int from, int to, int step) noexcept
+    {
+        for (int offset = from; offset <= to; offset += step)
+        {
+            const auto value = similarity (offset);
+
+            if (value > bestSimilarity)
+            {
+                bestSimilarity = value;
+                best = offset;
+            }
+        }
+    };
+
+    search (centre - radius, centre + radius, stride);
+
+    if (stride > 1)
+        search (best - stride + 1, best + stride - 1, 1);
+
+    // No real match, or only a slope: trust the detector instead.
+    if (bestSimilarity <= 0.0f || std::abs (best - centre) >= radius)
+        return expectedOffset;
+
+    const auto before = similarity (best - 1);
+    const auto after = similarity (best + 1);
+    const auto curvature = before - 2.0f * bestSimilarity + after;
+    const auto fraction = curvature < -1.0e-12f ? juce::jlimit (-0.5f, 0.5f, 0.5f * (before - after) / curvature) : 0.0f;
+    return (double) best + fraction;
 }
 
-void PitchShifter::process (float& left, float& right, double ratio) noexcept
+void PitchShifter::startGrain (const PitchTracker& tracker, double lateness, double inputPeriod,
+                               double outputPeriod, double formantRatio) noexcept
+{
+    oldDelay = newDelay;
+    oldRate = newRate;
+
+    // Everything below is worked out for the exact start time, which lies
+    // "lateness" (less than one sample) in the past.
+    auto startDelay = 0.0;
+
+    if (inputPeriod > 0.0)
+    {
+        newRate = formantRatio;
+        grainLength = juce::jlimit (8.0, maxPeriod * 1.5, outputPeriod);
+
+        // A grain lasts two output periods and is loudest in the middle.
+        const auto middle = newRate * grainLength;
+
+        // Raised formants play faster than the input arrives, so they need a head start.
+        const auto nearest = SincReader::minimumDelay + 1.0 + juce::jmax (0.0, newRate - 1.0) * 2.1 * grainLength;
+        auto age = markerAge - lateness;
+
+        if (! voiced)
+        {
+            // A new note: put the marker where the current position becomes a valid start.
+            age = newDelay - middle;
+            age += inputPeriod * std::ceil (juce::jmax (0.0, 1.0 - age) / inputPeriod);
+            voiced = true;
+        }
+        else
+        {
+            // Move the marker to the most recent cycle that has been fully recorded.
+            const auto numCycles = std::floor ((age - 2.0) / (inputPeriod * 1.08));
+
+            if (numCycles > 0.0)
+                age -= findCycleOffset (tracker, age, numCycles * inputPeriod, inputPeriod);
+        }
+
+        age = juce::jlimit (0.0, maxAge, age);
+        markerAge = age + lateness;
+
+        startDelay = age + middle;
+        startDelay -= inputPeriod * std::floor ((startDelay - nearest) / inputPeriod);
+        startDelay = juce::jlimit (nearest, maxAge, startDelay);
+    }
+    else
+    {
+        // Unvoiced: carry on from the same position, which is an exact pass-through.
+        voiced = false;
+        newRate = 1.0;
+        grainLength = sampleRate * 0.005;
+        startDelay = juce::jlimit ((double) SincReader::minimumDelay + 1.0, maxAge, newDelay);
+    }
+
+    newDelay = startDelay + (1.0 - newRate) * lateness;
+    grainPosition = lateness;
+}
+
+void PitchShifter::process (float& left, float& right, const PitchTracker& tracker,
+                            double inputPeriod, double outputPeriod, double formantRatio) noexcept
 {
     buffers[0].push (left);
     buffers[1].push (right);
 
-    const auto drift = 1.0 - ratio;
-    delay += drift;
+    markerAge += 1.0;
+    newDelay += 1.0 - newRate;
+    oldDelay += 1.0 - oldRate;
+    grainPosition += 1.0;
 
-    if (fadeRemaining > 0)
-    {
-        oldDelay += drift;
-    }
-    else if (delay < minDelay || delay > minDelay + 1.1 * period)
-    {
-        oldDelay = delay;
-        delay += delay < minDelay ? period : -period;
-        fadeRemaining = fadeLength;
-    }
+    if (grainPosition >= grainLength)
+        startGrain (tracker, juce::jmin (0.999, grainPosition - grainLength), inputPeriod, outputPeriod, formantRatio);
 
-    // The limits are only a safety net; normal operation stays inside them.
-    delay    = juce::jlimit (1.0, minDelay + 2.5 * maxPeriod, delay);
-    oldDelay = juce::jlimit (1.0, minDelay + 2.5 * maxPeriod, oldDelay);
+    // Only a safety net; normal operation stays inside these limits.
+    const auto lowest = (double) SincReader::minimumDelay;
+    newDelay = juce::jlimit (lowest, maxAge, newDelay);
+    oldDelay = juce::jlimit (lowest, maxAge, oldDelay);
 
-    left  = buffers[0].readHermite (delay);
-    right = buffers[1].readHermite (delay);
-
-    if (fadeRemaining > 0)
-    {
-        const auto oldGain = (float) fadeRemaining / (float) fadeLength;
-        left  = mix (left,  buffers[0].readHermite (oldDelay), oldGain);
-        right = mix (right, buffers[1].readHermite (oldDelay), oldGain);
-        --fadeRemaining;
-    }
+    const auto fade = (float) (0.5 - 0.5 * std::cos (juce::MathConstants<double>::pi * grainPosition / grainLength));
+    left  = mix (reader.read (buffers[0], oldDelay), reader.read (buffers[0], newDelay), fade);
+    right = mix (reader.read (buffers[1], oldDelay), reader.read (buffers[1], newDelay), fade);
 }
 
 //==============================================================================
@@ -369,23 +534,21 @@ void TuneStage::updateCorrection (float amount, int key, int scale) noexcept
 
     if (frequency <= 0.0f)
     {
-        // Breaths and consonants: glide back to no correction.
+        // Breaths and consonants pass through; the next note starts fresh.
         detectedNote = -1.0f;
         targetNote = -1;
-        targetCorrection = 0.0f;
+        targetCorrection = correction = 0.0f;
         return;
     }
 
     detectedNote = 69.0f + 12.0f * std::log2 (frequency / 440.0f);
-    shifter.setPeriod ((float) sampleRate / frequency);
-
     const auto nearest = findNearestNote (detectedNote, key, scale);
 
     // Hysteresis stops the target flickering between two neighbouring notes.
     const auto keepCurrent = targetNote >= 0
                           && isInScale (targetNote, key, scale)
                           && std::abs ((float) targetNote - detectedNote)
-                                 < std::abs ((float) nearest - detectedNote) + 0.2f;
+                                 < std::abs ((float) nearest - detectedNote) + 0.15f;
 
     if (! keepCurrent)
         targetNote = nearest;
@@ -416,35 +579,44 @@ void TuneStage::process (float* left, float* right, int numSamples,
 {
     updateTone (amount, dsp, revision);
 
-    // Retune time: from 150 ms (natural) at 0% to the preset's time at 100%.
-    const auto retuneSeconds = 0.150 * std::pow (dsp.retuneMs / 150.0, (double) amount);
-    const auto retune = onePoleCoefficient (sampleRate, retuneSeconds);
+    const auto retuneMs = getRetuneMs (amount, dsp);
+    const auto retune = retuneMs > 0.05f ? onePoleCoefficient (sampleRate, retuneMs * 0.001) : 1.0f;
+    auto inputPeriod = 0.0, outputPeriod = 0.0;
     const auto engageStep = (float) (1.0 / (0.02 * sampleRate));
     const auto engageTarget = amount > 0.001f ? 1.0f : 0.0f;
 
     const auto lfo = (float) std::sin (lfoPhase);
-    const auto lfoDepth = (float) (sampleRate * 0.0004);
+    const auto lfoDepth = (float) (sampleRate * 0.0009); // about +/- 7 cents of detune
     const auto doubleLeft  = (float) (sampleRate * 0.011) + lfoDepth * lfo;
     const auto doubleRight = (float) (sampleRate * 0.017) - lfoDepth * lfo;
     const auto doubleGain = stereoOutput ? dsp.doublerMix * amount : 0.0f;
+    const auto formantRatio = std::exp2 ((double) (dsp.formantShift * amount) / 12.0);
 
-    lfoPhase += twoPi * 0.6 * numSamples / sampleRate;
+    lfoPhase += twoPi * 0.7 * numSamples / sampleRate;
 
     if (lfoPhase >= twoPi)
         lfoPhase -= twoPi;
 
-    const auto ratio = std::exp2 ((double) correction / 12.0);
-
     for (int i = 0; i < numSamples; ++i)
     {
-        if (tracker.pushSample (0.5f * (left[i] + right[i])))
+        const auto newEstimate = tracker.pushSample (0.5f * (left[i] + right[i]));
+
+        if (newEstimate)
             updateCorrection (amount, key, scale);
 
         correction += (targetCorrection - correction) * retune;
 
+        // Once per chunk is often enough, except right after a new estimate.
+        if (i == 0 || newEstimate)
+        {
+            const auto frequency = tracker.getFrequency();
+            inputPeriod = frequency > 0.0f ? sampleRate / frequency : 0.0;
+            outputPeriod = inputPeriod / std::exp2 ((double) correction / 12.0);
+        }
+
         // Runs all the time so that its buffer is already full when TUNE is raised.
         auto l = left[i], r = right[i];
-        shifter.process (l, r, ratio);
+        shifter.process (l, r, tracker, inputPeriod, outputPeriod, formantRatio);
 
         engage = engageTarget > engage ? juce::jmin (engageTarget, engage + engageStep)
                                        : juce::jmax (engageTarget, engage - engageStep);
@@ -540,6 +712,22 @@ void ToneStage::prepare (const juce::dsp::ProcessSpec& spec)
     prepareFilterPair (presence, spec);
     prepareFilterPair (air, spec);
 
+    for (auto* filter : { &phoneHighpass, &phoneLowpass })
+        filter->prepare (spec);
+
+    phoneHighpass.setType (juce::dsp::StateVariableTPTFilterType::highpass);
+    phoneHighpass.setCutoffFrequency (700.0f);
+    phoneLowpass.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
+    phoneLowpass.setCutoffFrequency (safeFrequency (sampleRate, 3400.0f));
+
+    dcBlocker.prepare (spec);
+    dcBlocker.setType (juce::dsp::FirstOrderTPTFilterType::highpass);
+    dcBlocker.setCutoffFrequency (15.0f);
+
+    levelFollower.prepare ({ sampleRate, spec.maximumBlockSize, 1 });
+    levelFollower.setAttackTime (0.5f);
+    levelFollower.setReleaseTime (180.0f);
+
     tapeFilter.prepare (spec);
     tapeFilter.setType (juce::dsp::FirstOrderTPTFilterType::lowpass);
     tapeFilter.setCutoffFrequency (safeFrequency (sampleRate, 5000.0f));
@@ -552,6 +740,10 @@ void ToneStage::reset() noexcept
         for (auto& filter : *pair)
             filter.reset();
 
+    phoneHighpass.reset();
+    phoneLowpass.reset();
+    dcBlocker.reset();
+    levelFollower.reset();
     tapeFilter.reset();
     lastAmount = -1.0f;
 }
@@ -569,7 +761,7 @@ void ToneStage::updateFilters (float amount, const VocalDspSettings& dsp, int re
     *presence[0].coefficients = FilterDesign::makePeakFilter (
         sampleRate, safeFrequency (sampleRate, 4000.0f), 0.7f, juce::Decibels::decibelsToGain (dsp.presenceDb * amount));
     *air[0].coefficients = FilterDesign::makeHighShelf (
-        sampleRate, safeFrequency (sampleRate, 11000.0f), 0.7f, juce::Decibels::decibelsToGain (dsp.airDb * amount));
+        sampleRate, safeFrequency (sampleRate, 10000.0f), 0.7f, juce::Decibels::decibelsToGain (dsp.airDb * amount));
 }
 
 void ToneStage::process (float* left, float* right, int numSamples, float amount,
@@ -577,20 +769,56 @@ void ToneStage::process (float* left, float* right, int numSamples, float amount
 {
     updateFilters (amount, dsp, revision);
 
-    const auto drive = 0.05f + dsp.saturationDrive * amount;
+    const auto phone = dsp.phoneMix * amount;
+    const auto fullDrive = dsp.saturationDrive * amount;
 
-    // Only content below about 5 kHz is saturated. This sounds like tape and
-    // keeps aliasing low without oversampling, which would add latency.
-    const auto saturate = [&] (int channel, float x) noexcept
+    const auto equalise = [&] (size_t channel, float x) noexcept
     {
-        const auto low = tapeFilter.processSample (channel, x);
-        return amount > 0.0f ? x + std::tanh (drive * low) / drive - low : x;
+        x = air[channel].processSample (presence[channel].processSample (warmth[channel].processSample (x)));
+
+        // Telephone: fades from the full range to a 700 Hz - 3.4 kHz band. The top end
+        // fades later than the low end, so that moderate settings keep their air.
+        const auto withoutLows = phoneHighpass.processSample ((int) channel, x);
+        const auto band = phoneLowpass.processSample ((int) channel, withoutLows);
+        return x + phone * (1.6f * band - x + (1.0f - phone) * (withoutLows - band));
     };
 
     for (int i = 0; i < numSamples; ++i)
     {
-        left[i]  = saturate (0, air[0].processSample (presence[0].processSample (warmth[0].processSample (left[i]))));
-        right[i] = saturate (1, air[1].processSample (presence[1].processSample (warmth[1].processSample (right[i]))));
+        std::array<float, 2> samples { equalise (0, left[i]), equalise (1, right[i]) };
+
+        // Driving relative to the voice's own level gives quiet and loud recordings
+        // the same amount of grit. Background noise below about -55 dB is left alone.
+        const auto level = levelFollower.processSample (0, juce::jmax (std::abs (samples[0]), std::abs (samples[1]), 1.0e-6f));
+        const auto drive = fullDrive * juce::jmin (1.0f, level * 560.0f);
+
+        if (drive > 0.01f)
+        {
+            constexpr auto bias = 0.25f; // asymmetry adds even harmonics, like tape and tubes
+            const auto offset = std::tanh (bias * drive);
+            const auto scale = level / (std::tanh (drive * (1.0f + bias)) - offset);
+
+            for (int channel = 0; channel < 2; ++channel)
+            {
+                // Only content below about 5 kHz is saturated, which keeps aliasing
+                // low without oversampling, since that would add latency.
+                auto& x = samples[(size_t) channel];
+                const auto low = tapeFilter.processSample (channel, x);
+                const auto shaped = scale * (std::tanh (drive * (low / level + bias)) - offset);
+                x += dcBlocker.processSample (channel, shaped - low);
+            }
+        }
+        else
+        {
+            for (int channel = 0; channel < 2; ++channel)
+            {
+                tapeFilter.processSample (channel, samples[(size_t) channel]);
+                samples[(size_t) channel] += dcBlocker.processSample (channel, 0.0f);
+            }
+        }
+
+        left[i]  = samples[0];
+        right[i] = samples[1];
     }
 }
 
@@ -620,8 +848,8 @@ void CompressorStage::process (float* left, float* right, int numSamples, float 
 
     constexpr auto knee = 10.0f;
     const auto threshold = mix (-12.0f, dsp.thresholdDb, amount);
-    const auto slope = 1.0f - 1.0f / mix (1.0f, dsp.ratio, amount);
-    const auto makeup = juce::Decibels::decibelsToGain (-threshold * slope * 0.35f);
+    const auto slope = 1.0f - 1.0f / mix (1.0f, dsp.ratio, juce::jmin (1.0f, amount * 1.5f)); // full ratio from 67%
+    const auto makeup = juce::Decibels::decibelsToGain (-threshold * slope * 0.44f);
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -838,6 +1066,39 @@ void PingPongStage::process (const float* inLeft, const float* inRight,
 }
 
 //==============================================================================
+void ThrowDucker::prepare (const juce::dsp::ProcessSpec& spec)
+{
+    const juce::dsp::ProcessSpec mono { spec.sampleRate, spec.maximumBlockSize, 1 };
+    fastEnvelope.prepare (mono);
+    fastEnvelope.setAttackTime (8.0f);
+    fastEnvelope.setReleaseTime (160.0f);
+    slowEnvelope.prepare (mono);
+    slowEnvelope.setAttackTime (30.0f);
+    slowEnvelope.setReleaseTime (4000.0f);
+    reset();
+}
+
+void ThrowDucker::reset() noexcept
+{
+    fastEnvelope.reset();
+    slowEnvelope.reset();
+}
+
+void ThrowDucker::process (const float* left, const float* right, float* gains, int numSamples, float amount) noexcept
+{
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const auto input = juce::jmax (std::abs (left[i]), std::abs (right[i]));
+        const auto now = fastEnvelope.processSample (0, input);
+        const auto usual = juce::jmax (1.0e-3f, slowEnvelope.processSample (0, input));
+
+        // 1 while the voice is at its usual level, 0 in the gaps.
+        const auto presence = juce::jlimit (0.0f, 1.0f, now / usual * 1.6f - 0.15f);
+        gains[i] = 1.0f - 0.85f * amount * presence;
+    }
+}
+
+//==============================================================================
 void OutputLimiter::prepare (double sampleRate) noexcept
 {
     releaseCoefficient = onePoleCoefficient (sampleRate, 0.08);
@@ -859,16 +1120,16 @@ void OutputLimiter::process (float* left, float* right, int numSamples) noexcept
     }
 }
 
-} // namespace aura
+} // namespace axeia
 
 //==============================================================================
-AuraVocalAudioProcessor::AuraVocalAudioProcessor()
+AxeiaVocalAudioProcessor::AxeiaVocalAudioProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "AuraVocalState", createParameterLayout())
+      apvts (*this, nullptr, "AxeiaVocalState", createParameterLayout())
 {
-    namespace ID = aura::ParamID;
+    namespace ID = axeia::ParamID;
 
     macroValues[tuneMacro]        = apvts.getRawParameterValue (ID::tune);
     macroValues[clarityMacro]     = apvts.getRawParameterValue (ID::clarity);
@@ -885,14 +1146,14 @@ AuraVocalAudioProcessor::AuraVocalAudioProcessor()
     setLatencySamples (0);
 }
 
-AuraVocalAudioProcessor::~AuraVocalAudioProcessor()
+AxeiaVocalAudioProcessor::~AxeiaVocalAudioProcessor()
 {
     cancelPendingUpdate();
 }
 
-juce::AudioProcessorValueTreeState::ParameterLayout AuraVocalAudioProcessor::createParameterLayout()
+juce::AudioProcessorValueTreeState::ParameterLayout AxeiaVocalAudioProcessor::createParameterLayout()
 {
-    namespace ID = aura::ParamID;
+    namespace ID = axeia::ParamID;
     constexpr int versionHint = 1; // required by Audio Units
 
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -912,9 +1173,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout AuraVocalAudioProcessor::cre
     addMacro (ID::delay,       "Delay",       10.0f);
 
     layout.add (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { ID::key, versionHint }, "Key", aura::getKeyNames(), 0));
+        juce::ParameterID { ID::key, versionHint }, "Key", axeia::getKeyNames(), 0));
     layout.add (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { ID::scale, versionHint }, "Scale", aura::getScaleNames(), 0));
+        juce::ParameterID { ID::scale, versionHint }, "Scale", axeia::getScaleNames(), 2)); // Minor
     layout.add (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { ID::bypass, versionHint }, "Bypass", false));
 
@@ -922,7 +1183,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout AuraVocalAudioProcessor::cre
 }
 
 //==============================================================================
-bool AuraVocalAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+bool AxeiaVocalAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto mono   = juce::AudioChannelSet::mono();
     const auto stereo = juce::AudioChannelSet::stereo();
@@ -933,11 +1194,11 @@ bool AuraVocalAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts
         || (input == stereo && output == stereo);
 }
 
-void AuraVocalAudioProcessor::prepareToPlay (double sampleRate, int)
+void AxeiaVocalAudioProcessor::prepareToPlay (double sampleRate, int)
 {
     // Audio is always handled as stereo in chunks of controlBlockSize, so any
     // host block size works, including blocks larger than announced.
-    const juce::dsp::ProcessSpec spec { sampleRate, (juce::uint32) aura::controlBlockSize, 2 };
+    const juce::dsp::ProcessSpec spec { sampleRate, (juce::uint32) axeia::controlBlockSize, 2 };
 
     tuneStage.prepare (spec);
     cleanupStage.prepare (spec);
@@ -945,6 +1206,7 @@ void AuraVocalAudioProcessor::prepareToPlay (double sampleRate, int)
     compressorStage.prepare (spec);
     reverbStage.prepare (spec);
     pingPongStage.prepare (spec);
+    throwDucker.prepare (spec);
     limiter.prepare (sampleRate);
 
     for (size_t i = 0; i < numMacros; ++i)
@@ -960,14 +1222,14 @@ void AuraVocalAudioProcessor::prepareToPlay (double sampleRate, int)
     stagesAreClear = true;
 }
 
-void AuraVocalAudioProcessor::releaseResources() {}
+void AxeiaVocalAudioProcessor::releaseResources() {}
 
-void AuraVocalAudioProcessor::reset()
+void AxeiaVocalAudioProcessor::reset()
 {
     resetStages();
 }
 
-void AuraVocalAudioProcessor::resetStages() noexcept
+void AxeiaVocalAudioProcessor::resetStages() noexcept
 {
     tuneStage.reset();
     cleanupStage.reset();
@@ -975,12 +1237,13 @@ void AuraVocalAudioProcessor::resetStages() noexcept
     compressorStage.reset();
     reverbStage.reset();
     pingPongStage.reset();
+    throwDucker.reset();
     limiter.reset();
     stagesAreClear = true;
 }
 
 //==============================================================================
-void AuraVocalAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void AxeiaVocalAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     const juce::ScopedNoDenormals noDenormals;
 
@@ -1010,10 +1273,10 @@ void AuraVocalAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
 
     std::array<float, 2> inputPeaks {}, outputPeaks {};
 
-    for (int start = 0; start < numSamples; start += aura::controlBlockSize)
+    for (int start = 0; start < numSamples; start += axeia::controlBlockSize)
     {
-        const auto length = juce::jmin (aura::controlBlockSize, numSamples - start);
-        std::array<float, aura::controlBlockSize> dryL, dryR, wetL, wetR;
+        const auto length = juce::jmin (axeia::controlBlockSize, numSamples - start);
+        std::array<float, axeia::controlBlockSize> dryL {}, dryR {}, wetL, wetR;
 
         for (int i = 0; i < length; ++i)
         {
@@ -1041,8 +1304,8 @@ void AuraVocalAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
         for (int i = 0; i < length; ++i)
         {
             const auto dryAmount = bypassMix.getNextValue();
-            const auto l = aura::mix (wetL[(size_t) i], dryL[(size_t) i], dryAmount);
-            const auto r = aura::mix (wetR[(size_t) i], dryR[(size_t) i], dryAmount);
+            const auto l = axeia::mix (wetL[(size_t) i], dryL[(size_t) i], dryAmount);
+            const auto r = axeia::mix (wetR[(size_t) i], dryR[(size_t) i], dryAmount);
 
             if (stereoOutput)
             {
@@ -1079,7 +1342,7 @@ void AuraVocalAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
     meters.detectedNote.store (tuneStage.getDetectedNote(), std::memory_order_relaxed);
 }
 
-void AuraVocalAudioProcessor::storeDspTarget (const VocalDspSettings& settings) noexcept
+void AxeiaVocalAudioProcessor::storeDspTarget (const VocalDspSettings& settings) noexcept
 {
     for (size_t i = 0; i < vocalDspFields.size(); ++i)
     {
@@ -1089,7 +1352,7 @@ void AuraVocalAudioProcessor::storeDspTarget (const VocalDspSettings& settings) 
     }
 }
 
-void AuraVocalAudioProcessor::updateDsp (int numSamples, bool snap) noexcept
+void AxeiaVocalAudioProcessor::updateDsp (int numSamples, bool snap) noexcept
 {
     auto changed = false;
     auto coefficient = 1.0f;
@@ -1112,14 +1375,14 @@ void AuraVocalAudioProcessor::updateDsp (int numSamples, bool snap) noexcept
         const auto jump = snap || field.member == &VocalDspSettings::delayBeats
                        || std::abs (target - current) < 0.001f * (field.maximum - field.minimum);
 
-        current = jump ? target : aura::mix (current, target, coefficient);
+        current = jump ? target : axeia::mix (current, target, coefficient);
     }
 
     if (changed)
         ++dspRevision;
 }
 
-void AuraVocalAudioProcessor::processChunk (float* left, float* right, int numSamples,
+void AxeiaVocalAudioProcessor::processChunk (float* left, float* right, int numSamples,
                                             bool stereoOutput, double bpm) noexcept
 {
     std::array<float, numMacros> amount;
@@ -1138,35 +1401,45 @@ void AuraVocalAudioProcessor::processChunk (float* left, float* right, int numSa
     toneStage.process (left, right, numSamples, amount[clarityMacro], currentDsp, dspRevision);
     compressorStage.process (left, right, numSamples, amount[compressionMacro], currentDsp, dspRevision);
 
-    std::array<float, aura::controlBlockSize> reverbL, reverbR, delayL, delayR;
-    reverbStage.process (left, right, reverbL.data(), reverbR.data(), numSamples, amount[reverbMacro],
-                         currentDsp, dspRevision);
+    // The delay repeats also feed the reverb, so they melt into the hall.
+    std::array<float, axeia::controlBlockSize> delayL {}, delayR {}, sendL {}, sendR {}, reverbL {}, reverbR {}, throwGain {};
     pingPongStage.process (left, right, delayL.data(), delayR.data(), numSamples, amount[delayMacro],
                            bpm, currentDsp);
 
+    for (size_t i = 0; i < (size_t) numSamples; ++i)
+    {
+        sendL[i] = left[i]  + 0.4f * delayL[i];
+        sendR[i] = right[i] + 0.4f * delayR[i];
+    }
+
+    reverbStage.process (sendL.data(), sendR.data(), reverbL.data(), reverbR.data(), numSamples, amount[reverbMacro],
+                         currentDsp, dspRevision);
+    throwDucker.process (left, right, throwGain.data(), numSamples, currentDsp.throwAmount);
+
     for (int i = 0; i < numSamples; ++i)
     {
-        left[i]  += reverbL[(size_t) i] + delayL[(size_t) i];
-        right[i] += reverbR[(size_t) i] + delayR[(size_t) i];
+        const auto n = (size_t) i;
+        left[i]  += throwGain[n] * (reverbL[n] + delayL[n]);
+        right[i] += throwGain[n] * (reverbR[n] + delayR[n]);
     }
 
     limiter.process (left, right, numSamples);
 }
 
 //==============================================================================
-int AuraVocalAudioProcessor::getNumArtistPresets()
+int AxeiaVocalAudioProcessor::getNumArtistPresets()
 {
     return ArtistPresets::getCount();
 }
 
-juce::String AuraVocalAudioProcessor::getArtistPresetName (int index)
+juce::String AxeiaVocalAudioProcessor::getArtistPresetName (int index)
 {
     return juce::isPositiveAndBelow (index, getNumArtistPresets())
          ? juce::String::fromUTF8 (ArtistPresets::get (index).name)
          : juce::String();
 }
 
-void AuraVocalAudioProcessor::loadArtistPreset (int index)
+void AxeiaVocalAudioProcessor::loadArtistPreset (int index)
 {
     if (! juce::isPositiveAndBelow (index, getNumArtistPresets()))
         return;
@@ -1183,7 +1456,7 @@ void AuraVocalAudioProcessor::loadArtistPreset (int index)
     }
 }
 
-void AuraVocalAudioProcessor::handleAsyncUpdate()
+void AxeiaVocalAudioProcessor::handleAsyncUpdate()
 {
     const auto index = pendingPreset.exchange (-1);
 
@@ -1191,9 +1464,9 @@ void AuraVocalAudioProcessor::handleAsyncUpdate()
         applyArtistPreset (index);
 }
 
-void AuraVocalAudioProcessor::applyArtistPreset (int index)
+void AxeiaVocalAudioProcessor::applyArtistPreset (int index)
 {
-    namespace ID = aura::ParamID;
+    namespace ID = axeia::ParamID;
     const auto& preset = ArtistPresets::get (index);
 
     // The audio thread reads all of these as atomics and smooths the changes.
@@ -1207,7 +1480,7 @@ void AuraVocalAudioProcessor::applyArtistPreset (int index)
     currentPreset.store (index);
 }
 
-void AuraVocalAudioProcessor::setPlainValue (const char* parameterID, float plainValue)
+void AxeiaVocalAudioProcessor::setPlainValue (const char* parameterID, float plainValue)
 {
     if (auto* parameter = apvts.getParameter (parameterID))
     {
@@ -1218,7 +1491,7 @@ void AuraVocalAudioProcessor::setPlainValue (const char* parameterID, float plai
 }
 
 //==============================================================================
-void AuraVocalAudioProcessor::setDspValue (size_t fieldIndex, float newValue) noexcept
+void AxeiaVocalAudioProcessor::setDspValue (size_t fieldIndex, float newValue) noexcept
 {
     const auto& field = vocalDspFields[fieldIndex];
 
@@ -1226,12 +1499,12 @@ void AuraVocalAudioProcessor::setDspValue (size_t fieldIndex, float newValue) no
         dspTarget[fieldIndex].store (juce::jlimit (field.minimum, field.maximum, newValue), std::memory_order_relaxed);
 }
 
-void AuraVocalAudioProcessor::markSessionAsEdited()
+void AxeiaVocalAudioProcessor::markSessionAsEdited()
 {
     updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
 }
 
-bool AuraVocalAudioProcessor::matchesCurrentArtistPreset() const
+bool AxeiaVocalAudioProcessor::matchesCurrentArtistPreset() const
 {
     const auto index = currentPreset.load();
 
@@ -1257,9 +1530,9 @@ bool AuraVocalAudioProcessor::matchesCurrentArtistPreset() const
     return true;
 }
 
-void AuraVocalAudioProcessor::selectCompareSlot (int slot)
+void AxeiaVocalAudioProcessor::selectCompareSlot (int slot)
 {
-    namespace ID = aura::ParamID;
+    namespace ID = axeia::ParamID;
     static constexpr std::array<const char*, 7> compareParameters
         { ID::tune, ID::clarity, ID::compression, ID::reverb, ID::delay, ID::key, ID::scale };
 
@@ -1293,7 +1566,7 @@ void AuraVocalAudioProcessor::selectCompareSlot (int slot)
 }
 
 //==============================================================================
-void AuraVocalAudioProcessor::getStateInformation (juce::MemoryBlock& destination)
+void AxeiaVocalAudioProcessor::getStateInformation (juce::MemoryBlock& destination)
 {
     auto state = apvts.copyState();
     state.setProperty ("artistPreset", currentPreset.load(), nullptr);
@@ -1306,7 +1579,7 @@ void AuraVocalAudioProcessor::getStateInformation (juce::MemoryBlock& destinatio
         copyXmlToBinary (*xml, destination);
 }
 
-void AuraVocalAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+void AxeiaVocalAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     const auto xml = getXmlFromBinary (data, sizeInBytes);
 
@@ -1334,12 +1607,12 @@ void AuraVocalAudioProcessor::setStateInformation (const void* data, int sizeInB
 }
 
 //==============================================================================
-juce::AudioProcessorEditor* AuraVocalAudioProcessor::createEditor()
+juce::AudioProcessorEditor* AxeiaVocalAudioProcessor::createEditor()
 {
-    return new AuraVocalAudioProcessorEditor (*this);
+    return new AxeiaVocalAudioProcessorEditor (*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new AuraVocalAudioProcessor();
+    return new AxeiaVocalAudioProcessor();
 }

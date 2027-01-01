@@ -1,11 +1,11 @@
 #!/bin/bash
 # ==============================================================================
-#  AuraVocal - macOS installer
+#  Axeia Vocal - macOS installer
 #
 #  Build the plugin first (see README_BUILD.md), then from any folder:
 #      ./Installer/Build_Mac_Installer.sh
 #
-#  Output: Installer/Output/AuraVocal_macOS_Installer.pkg
+#  Output: Installer/Output/AxeiaVocal_macOS_Installer.pkg
 #
 #  Optional environment variables, needed for a public release:
 #      APP_SIGN_ID        "Developer ID Application: Your Name (TEAMID)"
@@ -15,8 +15,10 @@
 
 set -euo pipefail
 
-readonly PRODUCT="AuraVocal"
-readonly PACKAGE_ID="com.auravocalaudio.auravocal"
+readonly PRODUCT="AxeiaVocal"        # file name
+readonly DISPLAY_NAME="Axeia Vocal"
+readonly COMPANY="Aklatan Ni Pepe V3"
+readonly PACKAGE_ID="com.aklatannipepev3.axeiavocal"
 readonly MINIMUM_MACOS="10.13" # keep in step with Plugin/CMakeLists.txt
 
 INSTALLER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -116,8 +118,9 @@ cat > "$WORK_DIR/resources/welcome.html" <<HTML
 <html>
 <head><meta charset="utf-8"></head>
 <body style="font-family: -apple-system, sans-serif; font-size: 13px;">
-<h2>$PRODUCT $VERSION</h2>
-<p>This installs the $PRODUCT vocal channel strip for all users of this Mac:</p>
+<h2>$DISPLAY_NAME $VERSION</h2>
+<p>by $COMPANY</p>
+<p>This installs the $DISPLAY_NAME vocal channel strip for all users of this Mac:</p>
 <ul>
 <li>VST3, for most DAWs</li>
 <li>Audio Unit, for Logic Pro and GarageBand</li>
@@ -130,7 +133,7 @@ HTML
 cat > "$WORK_DIR/distribution.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>$PRODUCT $VERSION</title>
+    <title>$DISPLAY_NAME $VERSION by $COMPANY</title>
     <welcome file="welcome.html" mime-type="text/html"/>
     <options customize="allow" require-scripts="false" hostArchitectures="x86_64,arm64"/>
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
